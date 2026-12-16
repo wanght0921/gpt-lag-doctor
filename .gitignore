@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local diagnostic outputs
+report.json
+handoff.md
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

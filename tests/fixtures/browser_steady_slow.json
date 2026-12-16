@@ -1,0 +1,23 @@
+{
+  "tool": "gpt-lag-doctor-probe",
+  "version": "0.1.0",
+  "host": "chatgpt.com",
+  "duration_s": 20.0,
+  "streaming_detected": true,
+  "chars_added": 30,
+  "chars_per_sec": 1.6,
+  "growth_events": 28,
+  "chars_per_event": 1.1,
+  "median_gap_ms": 600,
+  "max_gap_ms": 1400,
+  "longtask_supported": true,
+  "longtask_count": 1,
+  "longtask_total_ms": 80,
+  "blocked_ratio": 0.004,
+  "avg_fps": 59.8,
+  "worst_frame_gap_ms": 90,
+  "dom_nodes": 2400,
+  "messages": 6,
+  "js_heap_mb": 160,
+  "tab_hidden_during_run": false
+}

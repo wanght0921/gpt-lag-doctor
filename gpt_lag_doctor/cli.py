@@ -1,0 +1,327 @@
+"""Command-line interface for gpt-lag-doctor."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import __version__
+from .bench import DEFAULT_BASE_URL, DEFAULT_PROMPT, run_bench
+from .conversations import LEVEL_LABELS, Conversation, load_any, rank_conversations
+from .diagnose import diagnose, worst_conversation
+from .handoff import build_handoff
+from .net import describe_proxies, run_net_check
+from .status import INDICATOR_LABELS, STATUS_LABELS, StatusReport, fetch_status
+
+
+def _fmt_ms(value) -> str:
+    return "-" if value is None else f"{value:.0f} ms"
+
+
+def _print_net(results, proxies: dict) -> None:
+    print("[网络]")
+    if proxies:
+        print("  当前代理：" + "，".join(f"{k}={v}" for k, v in proxies.items()))
+    else:
+        print("  当前代理：未检测到系统 HTTP 代理（直连或 TUN 虚拟网卡模式）")
+    for r in results:
+        print(
+            f"  {r.name:<12} 中位 {_fmt_ms(r.median_ms):>8}  p90 {_fmt_ms(r.p90_ms):>8}  "
+            f"失败 {len(r.errors)}/{r.attempts}"
+        )
+        if r.errors:
+            print(f"    最近错误：{r.errors[-1]}")
+
+
+def _print_status(report: StatusReport) -> None:
+    print("[OpenAI 服务状态]")
+    if report.error:
+        print(f"  {report.error}")
+        return
+    label = INDICATOR_LABELS.get(report.indicator, report.indicator)
+    print(f"  总体：{report.description or label}（{label}）")
+    for name, state in report.degraded_components:
+        print(f"  组件异常：{name} - {STATUS_LABELS.get(state, state)}")
+    for inc in report.incidents:
+        print(f"  进行中事件：{inc['name']}（{inc['status']}，开始于 {inc['created_at']}）")
+
+
+def _print_browser(report: dict) -> None:
+    print("[浏览器采样]")
+    if not report.get("streaming_detected"):
+        print("  采样期间没有检测到正在输出的回答，前端数据仅供参考")
+    pairs = [
+        ("输出速度", report.get("chars_per_sec"), "字/秒"),
+        ("最长停顿", report.get("max_gap_ms"), "ms"),
+        ("主线程阻塞", report.get("blocked_ratio"), ""),
+        ("平均帧率", report.get("avg_fps"), "fps"),
+        ("DOM 节点", report.get("dom_nodes"), "个"),
+        ("消息条数", report.get("messages"), "条"),
+        ("JS 内存", report.get("js_heap_mb"), "MB"),
+    ]
+    print("  " + "，".join(f"{k} {v}{u}" for k, v, u in pairs if v is not None))
+
+
+def _print_conversations(convs: list[Conversation], top: int) -> None:
+    ranked = rank_conversations(convs)
+    print(f"[对话体量] 共 {len(convs)} 个对话，按估算 tokens 排序（前 {min(top, len(ranked))} 个）：")
+    for idx, conv in enumerate(ranked[:top], start=1):
+        print(
+            f"  {idx:>2}. [{LEVEL_LABELS[conv.level]}] {conv.title[:40]}  "
+            f"约 {conv.est_tokens:,} tokens / {conv.message_count} 条消息 / {conv.char_count:,} 字符"
+        )
+
+
+def _load_browser_report(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError("浏览器报告应为 JSON 对象")
+    return data
+
+
+def cmd_net(args) -> int:
+    results = run_net_check(samples=args.samples, timeout=args.timeout)
+    if args.format == "json":
+        print(json.dumps({"proxies": describe_proxies(), "results": [r.to_dict() for r in results]}, ensure_ascii=False, indent=2))
+    else:
+        _print_net(results, describe_proxies())
+    return 0
+
+
+def cmd_status(args) -> int:
+    report = fetch_status(timeout=args.timeout)
+    if args.format == "json":
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        _print_status(report)
+    return 0 if not report.error else 2
+
+
+def cmd_context(args) -> int:
+    try:
+        convs = load_any(args.file)
+    except (OSError, ValueError) as exc:
+        print(f"错误：读取 {args.file} 失败：{exc}", file=sys.stderr)
+        return 2
+    if args.format == "json":
+        ranked = rank_conversations(convs)
+        print(json.dumps([
+            {
+                "rank": i,
+                "title": c.title,
+                "level": c.level,
+                "est_tokens": c.est_tokens,
+                "messages": c.message_count,
+                "chars": c.char_count,
+            }
+            for i, c in enumerate(ranked[: args.top], start=1)
+        ], ensure_ascii=False, indent=2))
+    else:
+        _print_conversations(convs, args.top)
+        print("\n说明：tokens 为估算值（误差约 30%），用于发现过长的对话。超过 3 万偏重，超过 10 万过重。")
+    return 0
+
+
+def cmd_handoff(args) -> int:
+    try:
+        convs = rank_conversations(load_any(args.file))
+    except (OSError, ValueError) as exc:
+        print(f"错误：读取 {args.file} 失败：{exc}", file=sys.stderr)
+        return 2
+    if not convs:
+        print("错误：文件里没有找到对话", file=sys.stderr)
+        return 2
+    if args.title:
+        matched = [c for c in convs if args.title.lower() in c.title.lower()]
+        if not matched:
+            print(f"错误：没有标题包含「{args.title}」的对话", file=sys.stderr)
+            return 2
+        conv = matched[0]
+    else:
+        if not 1 <= args.pick <= len(convs):
+            print(f"错误：--pick 应在 1 到 {len(convs)} 之间（序号见 context 命令）", file=sys.stderr)
+            return 2
+        conv = convs[args.pick - 1]
+    text = build_handoff(conv, turns=args.turns, max_chars=args.max_chars)
+    if args.output:
+        args.output.write_text(text, encoding="utf-8")
+        print(f"已写入 {args.output}")
+    else:
+        print(text)
+    return 0
+
+
+def cmd_bench(args) -> int:
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        print("错误：请先设置环境变量 OPENAI_API_KEY（使用你自己的 API Key）", file=sys.stderr)
+        return 2
+    rows = []
+    for model in args.model:
+        for _ in range(args.runs):
+            res = run_bench(model, api_key, base_url=args.base_url, prompt=args.prompt, max_tokens=args.max_tokens, timeout=args.timeout)
+            rows.append(res)
+    if args.format == "json":
+        print(json.dumps([r.to_dict() for r in rows], ensure_ascii=False, indent=2))
+    else:
+        print("[API 出字速度对比]（与网页端不完全一致，用于判断模型本身快慢）")
+        for r in rows:
+            if r.error:
+                print(f"  {r.model:<24} 失败：{r.error}")
+                continue
+            tps = r.tokens_per_sec
+            est = "（估算）" if r.tokens_estimated else ""
+            print(
+                f"  {r.model:<24} 首字 {_fmt_ms(r.ttft_ms):>8}  总耗时 {_fmt_ms(r.total_ms):>9}  "
+                f"速度 {('-' if tps is None else f'{tps:.1f}')} tokens/秒{est}"
+            )
+    return 0 if all(r.error is None for r in rows) else 1
+
+
+def cmd_diagnose(args) -> int:
+    browser = None
+    convs = None
+    if args.browser_report:
+        try:
+            browser = _load_browser_report(args.browser_report)
+        except (OSError, ValueError) as exc:
+            print(f"错误：读取浏览器报告失败：{exc}", file=sys.stderr)
+            return 2
+    if args.export:
+        try:
+            convs = load_any(args.export)
+        except (OSError, ValueError) as exc:
+            print(f"错误：读取对话导出失败：{exc}", file=sys.stderr)
+            return 2
+
+    net = None if args.no_net else run_net_check(samples=args.samples, timeout=args.timeout)
+    status = None if args.no_status else fetch_status(timeout=args.timeout)
+    causes = diagnose(net=net, status=status, browser=browser, conversations=convs)
+
+    if args.format == "json":
+        payload = {
+            "version": __version__,
+            "proxies": describe_proxies(),
+            "net": [r.to_dict() for r in net] if net else None,
+            "status": status.to_dict() if status else None,
+            "browser": browser,
+            "largest_conversation": None,
+            "causes": [c.to_dict() for c in causes],
+        }
+        worst = worst_conversation(convs)
+        if worst is not None:
+            payload["largest_conversation"] = {
+                "title": worst.title,
+                "est_tokens": worst.est_tokens,
+                "messages": worst.message_count,
+                "level": worst.level,
+            }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"gpt-lag-doctor {__version__} 诊断报告")
+    print("=" * 40)
+    if net is not None:
+        _print_net(net, describe_proxies())
+    if status is not None:
+        _print_status(status)
+    if browser is not None:
+        _print_browser(browser)
+    if convs is not None:
+        _print_conversations(convs, 3)
+    print()
+    if not causes:
+        print("没有找到明确的变慢原因。")
+        if browser is None:
+            print("建议在网页变慢时运行 browser/probe.js 采样，再用 --browser-report 传入，结论会准确很多。")
+        return 0
+    print("可能原因（按把握度排序）：")
+    for idx, cause in enumerate(causes, start=1):
+        print(f"\n{idx}. {cause.title}  [把握度 {cause.score}]")
+        for ev in cause.evidence:
+            print(f"   依据：{ev}")
+        for act in cause.actions:
+            print(f"   建议：{act}")
+    if browser is None:
+        print("\n提示：没有提供浏览器采样，前端卡顿和服务端限速无法区分。运行 browser/probe.js 后用 --browser-report 传入。")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="gpt-lag-doctor",
+        description="诊断 ChatGPT 网页端出字变慢的原因：前端渲染、长上下文、网络、服务降级或服务端限速。",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    def add_common(p, net_opts: bool = True):
+        p.add_argument("--format", choices=["text", "json"], default="text", help="输出格式")
+        if net_opts:
+            p.add_argument("--timeout", type=float, default=10.0, help="单次请求超时秒数")
+
+    p_diag = sub.add_parser("diagnose", help="综合诊断（默认命令）")
+    add_common(p_diag)
+    p_diag.add_argument("--browser-report", type=Path, help="browser/probe.js 生成的 JSON 报告")
+    p_diag.add_argument("--export", type=Path, help="ChatGPT 数据导出的 conversations.json 或复制出来的对话文本")
+    p_diag.add_argument("--samples", type=int, default=5, help="每个地址的测速次数")
+    p_diag.add_argument("--no-net", action="store_true", help="跳过网络测速")
+    p_diag.add_argument("--no-status", action="store_true", help="跳过官方状态页检查")
+    p_diag.set_defaults(func=cmd_diagnose)
+
+    p_net = sub.add_parser("net", help="测量当前网络到 OpenAI 各入口的延迟和失败率")
+    add_common(p_net)
+    p_net.add_argument("--samples", type=int, default=5, help="每个地址的测速次数")
+    p_net.set_defaults(func=cmd_net)
+
+    p_status = sub.add_parser("status", help="读取 OpenAI 官方状态页")
+    add_common(p_status)
+    p_status.set_defaults(func=cmd_status)
+
+    p_ctx = sub.add_parser("context", help="分析对话导出，找出过长的对话")
+    add_common(p_ctx, net_opts=False)
+    p_ctx.add_argument("file", type=Path, help="conversations.json 或复制出来的对话 .txt/.md")
+    p_ctx.add_argument("--top", type=int, default=10, help="显示前 N 个对话")
+    p_ctx.set_defaults(func=cmd_context)
+
+    p_hand = sub.add_parser("handoff", help="为过长的对话生成新对话交接内容")
+    p_hand.add_argument("file", type=Path, help="conversations.json 或复制出来的对话 .txt/.md")
+    p_hand.add_argument("--pick", type=int, default=1, help="选择 context 排名里的第几个对话（默认 1，最长的那个）")
+    p_hand.add_argument("--title", help="按标题关键字选择对话")
+    p_hand.add_argument("--turns", type=int, default=6, help="附带最近几轮原文（默认 6）")
+    p_hand.add_argument("--max-chars", type=int, default=1500, help="每条消息最多保留的字数")
+    p_hand.add_argument("-o", "--output", type=Path, help="写入文件而不是打印")
+    p_hand.set_defaults(func=cmd_handoff)
+
+    p_bench = sub.add_parser("bench", help="用你自己的 API Key 对比模型出字速度（可选）")
+    add_common(p_bench)
+    p_bench.set_defaults(timeout=60.0)
+    p_bench.add_argument("--model", action="append", required=True, help="模型名，可重复传入")
+    p_bench.add_argument("--runs", type=int, default=1, help="每个模型测几次")
+    p_bench.add_argument("--max-tokens", type=int, default=400, help="每次最多生成多少 tokens")
+    p_bench.add_argument("--prompt", default=DEFAULT_PROMPT, help="测试用提示词")
+    p_bench.add_argument("--base-url", default=DEFAULT_BASE_URL, help="OpenAI 兼容接口地址")
+    p_bench.set_defaults(func=cmd_bench)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    known = {"diagnose", "net", "status", "context", "handoff", "bench"}
+    if not argv or (argv[0] not in known and argv[0] not in {"-h", "--help", "--version"}):
+        argv = ["diagnose", *argv]
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+def cli() -> None:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    if isinstance(sys.stderr, io.TextIOWrapper):
+        sys.stderr.reconfigure(errors="backslashreplace")
+    sys.exit(main())

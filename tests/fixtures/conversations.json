@@ -1,0 +1,28 @@
+[
+  {
+    "title": "周报润色",
+    "conversation_id": "conv-small",
+    "update_time": 1765800000.0,
+    "default_model_slug": "gpt-test",
+    "current_node": "s3",
+    "mapping": {
+      "s0": {"id": "s0", "message": null, "parent": null, "children": ["s1"]},
+      "s1": {"id": "s1", "parent": "s0", "children": ["s2"], "message": {"author": {"role": "user"}, "create_time": 1.0, "content": {"content_type": "text", "parts": ["帮我改一下这段周报"]}}},
+      "s2": {"id": "s2", "parent": "s1", "children": ["s3"], "message": {"author": {"role": "assistant"}, "create_time": 2.0, "content": {"content_type": "text", "parts": ["好的，请把内容贴过来。"]}}},
+      "s3": {"id": "s3", "parent": "s2", "children": [], "message": {"author": {"role": "user"}, "create_time": 3.0, "content": {"content_type": "text", "parts": ["本周完成了接口迁移。"]}}}
+    }
+  },
+  {
+    "title": "分支对话",
+    "conversation_id": "conv-branch",
+    "update_time": 1765900000.0,
+    "current_node": "b4",
+    "mapping": {
+      "b0": {"id": "b0", "message": {"author": {"role": "system"}, "content": {"content_type": "text", "parts": [""]}}, "parent": null, "children": ["b1"]},
+      "b1": {"id": "b1", "parent": "b0", "children": ["b2", "b3"], "message": {"author": {"role": "user"}, "create_time": 1.0, "content": {"content_type": "text", "parts": ["第一个问题"]}}},
+      "b2": {"id": "b2", "parent": "b1", "children": [], "message": {"author": {"role": "assistant"}, "create_time": 2.0, "content": {"content_type": "text", "parts": ["被重新生成掉的旧回答，不应计入"]}}},
+      "b3": {"id": "b3", "parent": "b1", "children": ["b4"], "message": {"author": {"role": "assistant"}, "create_time": 3.0, "content": {"content_type": "code", "language": "python", "text": "print('hello')"}}},
+      "b4": {"id": "b4", "parent": "b3", "children": [], "message": {"author": {"role": "user"}, "create_time": 4.0, "content": {"content_type": "multimodal_text", "parts": [{"content_type": "image_asset_pointer", "asset_pointer": "file-service://x"}, "这张图是什么"]}}}
+    }
+  }
+]

@@ -1,0 +1,26 @@
+{
+  "page": {"id": "x", "name": "OpenAI", "url": "https://status.openai.com/"},
+  "status": {"description": "Partial System Degradation", "indicator": "minor"},
+  "components": [
+    {"id": "c1", "name": "Chat Completions", "status": "operational"},
+    {"id": "c2", "name": "Conversations", "status": "degraded_performance"},
+    {"id": "c3", "name": "File uploads", "status": "degraded_performance"},
+    {"id": "c4", "name": "Embeddings", "status": "operational"}
+  ],
+  "incidents": [
+    {
+      "name": "Delays opening and sharing files in ChatGPT",
+      "status": "monitoring",
+      "impact": "minor",
+      "created_at": "2026-12-14T23:26:17Z",
+      "incident_updates": [{"body": "We've applied a mitigation and are monitoring."}]
+    },
+    {
+      "name": "Old resolved incident",
+      "status": "resolved",
+      "impact": "major",
+      "created_at": "2026-12-01T00:00:00Z",
+      "incident_updates": []
+    }
+  ]
+}
