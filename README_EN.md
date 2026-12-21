@@ -7,17 +7,18 @@
 
 [简体中文](README.md) | English
 
-A zero-dependency Python 3.8+ diagnostic CLI and two lightweight browser console scripts to pinpoint why ChatGPT web output slows down to a crawl—and tell you whether to start a fresh chat, enable DOM lite-mode, switch models, switch network routes, or wait for OpenAI / rate-limit recovery.
+A zero-dependency Python 3.8+ diagnostic CLI, read-only browser probe, and persistent CSS lite-mode helpers to pinpoint why ChatGPT web output slows down—and tell you whether to start a fresh chat, disable a conflicting extension, enable DOM lite-mode, switch proxy routes, switch models, or wait for OpenAI / rate-limit recovery.
 
 ## Why "1 Char Per Second" Happens
 
-Slow streaming usually comes from one of 5 distinct bottlenecks:
+Slow streaming usually comes from one of 6 distinct bottlenecks:
 
 | Symptom | Likely Cause | What Works | What Doesn't |
 | --- | --- | --- | --- |
-| Typing and scrolling lag too; fresh chat is instant | **Browser DOM reflow lag** (hundreds of turns mounted at once) | Run `handoff` to start fresh, or run `browser/lite-mode.js` | Switching proxy or model |
+| Typing and scrolling lag too; fresh chat is instant | **Browser DOM reflow lag** (hundreds of turns mounted at once) | Run `handoff` to start fresh, or enable `lite-mode` | Switching proxy or model |
+| Few messages, yet main thread stalls or JS heap spikes | **Extension conflict or tab memory leak** | Retest in Incognito without extensions | Switching proxy or starting a new chat |
 | Old thread gets slower while a new chat is fast | **Oversized conversation context** | Inspect with `context`, roll over with `handoff` | Switching proxy |
-| Browser is idle; text stalls 3–10s then arrives in chunks | **Network jitter or proxy SSE buffering** | Switch to a stable route or disable proxy buffering | New chat or model |
+| Browser is idle; text stalls for seconds then arrives in chunks | **Network jitter or proxy SSE buffering** | Compare routes via `net --proxy`, or disable proxy buffering | New chat or model |
 | Browser is idle; network is fast; text trickles steadily | **Server-side slowness, heavy reasoning model, or account throttling** | Switch to a lighter model or wait for the quota window; test with `bench` | Switching proxy (limits are per account) |
 | Both new and old chats are slow and status page shows degradation | **OpenAI service degradation** | Check `status.openai.com` and wait or switch models | Tweaking browser settings |
 
@@ -28,30 +29,40 @@ pip install git+https://github.com/wanght0921/gpt-lag-doctor.git
 gpt-lag-doctor diagnose
 ```
 
-Or run directly from a clone with zero dependencies:
+### Browser Sampling (No Manual File Saving)
 
 ```bash
-python -m gpt_lag_doctor diagnose
+# 1. Copy the read-only probe script to your clipboard
+gpt-lag-doctor script probe --copy
+
+# 2. On chatgpt.com, open DevTools Console, paste, run, and trigger a reply within 20s.
+# 3. Analyze the JSON copied back to your clipboard:
+gpt-lag-doctor diagnose --clipboard
 ```
 
-### Combine With Browser Sampling
+You can also pass `--browser-report report.json` or `--browser-report -` (stdin).
 
-1. Open the slow thread on `chatgpt.com`, press `F12`, and switch to `Console`.
-2. Paste [browser/probe.js](browser/probe.js) and trigger a ChatGPT reply within 20 seconds while keeping the tab visible. It is read-only and makes no network requests.
-3. Save the copied JSON as `report.json` and run:
+### Long-Thread DOM Relief (Temporary or Persistent)
+
+- **One-off console toggle**: `gpt-lag-doctor script lite --copy` (or [browser/lite-mode.js](browser/lite-mode.js)).
+- **Persistent userscript**: install [browser/chatgpt-lite-mode.user.js](browser/chatgpt-lite-mode.user.js) in Tampermonkey / Violentmonkey.
+- **Persistent Stylus usercss**: import [browser/lite-mode.user.css](browser/lite-mode.user.css).
+
+All three inject CSS `content-visibility: auto` on conversation turns with zero network requests and keep `Ctrl+F` working.
+
+### Compare Candidate Proxy Routes
 
 ```bash
-gpt-lag-doctor diagnose --browser-report report.json
+gpt-lag-doctor net --proxy direct --proxy http://127.0.0.1:7890 --proxy http://127.0.0.1:7891
 ```
 
-### Mitigate Long-Thread Browser Lag
+Routes are ranked by failure rate, median TTFB, and jitter with credentials stripped from output.
 
-- Temporary in-page relief (non-destructive, reverts on refresh): paste [browser/lite-mode.js](browser/lite-mode.js) into Console to inject CSS `content-visibility: auto` on conversation turns.
-- Clean fresh-chat rollover from exported `conversations.json` (or copied `.txt`):
+### Analyze ChatGPT `.zip` Exports Directly
 
 ```bash
-gpt-lag-doctor context conversations.json
-gpt-lag-doctor handoff conversations.json --pick 1 -o handoff.md
+gpt-lag-doctor context chatgpt-export.zip
+gpt-lag-doctor handoff chatgpt-export.zip --pick 1 -o handoff.md
 ```
 
 ### Compare Model Speed via Official API (Optional)
@@ -65,17 +76,18 @@ gpt-lag-doctor bench --model gpt-4o-mini --model gpt-4o
 
 | Command | Purpose |
 | --- | --- |
-| `diagnose` | Combine network latency, OpenAI status page, browser probe, and chat export into ranked causes and actions |
-| `net` | Measure median/p90 latency, jitter, and failure rate to `chatgpt.com`, `api.openai.com`, and `status.openai.com` |
+| `diagnose` | Combine network latency, OpenAI status, browser probe (`--clipboard` / `-`), and chat export |
+| `net` | Measure latency and jitter; pass repeatable `--proxy` flags to compare candidate routes |
 | `status` | Query the public OpenAI status page for degraded ChatGPT components and active incidents |
-| `context <file>` | Estimate token size and rank oversized chats in `conversations.json` or plain text |
+| `script <name>` | Print or `--copy` bundled helpers (`probe`, `lite`, `userscript`, `usercss`) |
+| `context <file>` | Parse `.zip`, `conversations.json`, or plain text and rank oversized threads |
 | `handoff <file>` | Generate a fresh-chat handoff prompt with recent turns |
 | `bench --model <name>` | Benchmark streaming TTFT and tokens/sec with your own `OPENAI_API_KEY` |
 
-## Tests & License
+## Tests, Changelog & License
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-Released under the [MIT License](LICENSE).
+See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [LICENSE](LICENSE) (MIT).

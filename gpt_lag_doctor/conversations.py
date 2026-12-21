@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -131,8 +132,7 @@ def _parse_export_entry(entry: dict) -> Conversation:
     )
 
 
-def load_export(path: Path) -> list[Conversation]:
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+def _parse_export_data(data) -> list[Conversation]:
     if isinstance(data, dict) and "conversations" in data:
         data = data["conversations"]
     if isinstance(data, dict):
@@ -140,6 +140,34 @@ def load_export(path: Path) -> list[Conversation]:
     if not isinstance(data, list):
         raise ValueError("无法识别的导出格式：顶层应为对话数组")
     return [_parse_export_entry(item) for item in data if isinstance(item, dict)]
+
+
+def load_export(path: Path) -> list[Conversation]:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    return _parse_export_data(data)
+
+
+def load_zip_export(path: Path) -> list[Conversation]:
+    """Read conversations.json directly from a ChatGPT export zip without extracting to disk."""
+    try:
+        zf_ctx = zipfile.ZipFile(path, "r")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"无效的 zip 压缩包：{exc}") from exc
+
+    with zf_ctx as zf:
+        matches = [
+            name
+            for name in zf.namelist()
+            if not name.endswith("/")
+            and Path(name.replace("\\", "/")).name.lower() == "conversations.json"
+        ]
+        if not matches:
+            raise ValueError("zip 压缩包里没有找到 conversations.json")
+        # Prefer the shallowest path (usually top-level conversations.json).
+        target = min(matches, key=lambda n: (n.count("/"), len(n)))
+        raw = zf.read(target).decode("utf-8-sig")
+    data = json.loads(raw)
+    return _parse_export_data(data)
 
 
 def load_plain_text(path: Path) -> Conversation:
@@ -153,7 +181,10 @@ def load_plain_text(path: Path) -> Conversation:
 
 
 def load_any(path: Path) -> list[Conversation]:
-    if path.suffix.lower() == ".json":
+    suffix = path.suffix.lower()
+    if suffix == ".zip":
+        return load_zip_export(path)
+    if suffix == ".json":
         return load_export(path)
     return [load_plain_text(path)]
 
