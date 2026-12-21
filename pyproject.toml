@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gpt-lag-doctor"
-version = "0.2.0"
+version = "0.3.0"
 description = "Diagnose why ChatGPT web output slows down (browser DOM lag, long context, network/proxy buffering, OpenAI service degradation, or server-side throttling) and generate handoff prompts."
 readme = "README.md"
 license = { text = "MIT" }

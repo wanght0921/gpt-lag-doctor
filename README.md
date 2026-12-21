@@ -56,8 +56,11 @@ gpt-lag-doctor diagnose --clipboard
 
 ### 3. 长对话渲染提速（临时 / 长期）
 
-- **临时提速（刷新还原）**：运行 `gpt-lag-doctor script lite --copy`，粘贴到 `chatgpt.com` 的 Console 回车（或直接复制 [browser/lite-mode.js](browser/lite-mode.js)）。再次运行即可关闭。
-- **长期生效**：把 [browser/chatgpt-lite-mode.user.js](browser/chatgpt-lite-mode.user.js) 装进 Tampermonkey / Violentmonkey，或把 [browser/lite-mode.user.css](browser/lite-mode.user.css) 导入 Stylus。
+按使用习惯任选一种方式开启：
+
+- 临时提速（刷新还原）：运行 `gpt-lag-doctor script lite --copy`，粘贴到 `chatgpt.com` 的 Console 回车（或直接复制 [browser/lite-mode.js](browser/lite-mode.js)），再次运行即可关闭。
+- 书签栏一键开关：运行 `gpt-lag-doctor script lite --bookmarklet --copy`，把复制出的 `javascript:` 链接存为浏览器书签，之后点一下书签就能开关提速，不用开 F12。
+- 长期生效：把 [browser/chatgpt-lite-mode.user.js](browser/chatgpt-lite-mode.user.js) 装进 Tampermonkey / Violentmonkey，或把 [browser/lite-mode.user.css](browser/lite-mode.user.css) 导入 Stylus。
 
 原理都是给每轮对话注入 CSS `content-visibility: auto`，让浏览器跳过屏幕外旧消息的排版和绘制，消息内容不删除，`Ctrl+F` 照常搜索。
 
@@ -83,7 +86,15 @@ gpt-lag-doctor context chatgpt-export.zip
 gpt-lag-doctor handoff chatgpt-export.zip --pick 1 -o handoff.md
 ```
 
-### 6. 对比模型出字速度（可选，需自有 API Key）
+### 6. 对比优化前后两份采样报告
+
+切换节点、开启 `lite-mode` 或新开对话后，再跑一次 `probe.js`，可直接对比各项指标有没有真变快：
+
+```bash
+gpt-lag-doctor compare before.json after.json
+```
+
+### 7. 对比模型出字速度（可选，需自有 API Key）
 
 ```bash
 # PowerShell
@@ -98,7 +109,8 @@ gpt-lag-doctor bench --model gpt-4o-mini --model gpt-4o
 | `diagnose` | 综合网络、OpenAI 状态页、浏览器采样（支持 `--clipboard` / `-`）与对话导出，输出按把握度排序的原因和建议 |
 | `net` | 测量当前网络延迟与抖动；加 `--proxy`（可重复）可对比多个候选节点并给出推荐 |
 | `status` | 读取 OpenAI 官方公开状态页并筛选 ChatGPT 相关异常组件和进行中事件 |
-| `script <name>` | 输出或 `--copy` 复制内置浏览器脚本（`probe`、`lite`、`userscript`、`usercss`） |
+| `script <name>` | 输出或 `--copy` 复制内置浏览器脚本（`probe`、`lite`、`userscript`、`usercss`）；`lite` 支持 `--bookmarklet` |
+| `compare <before> <after>` | 对比优化前后的两份 `probe.js` 报告，直观看出各项指标变化 |
 | `context <file>` | 直接解析 `.zip`、`conversations.json` 或纯文本对话，按估算 tokens 排序标注“正常 / 偏重 / 过重” |
 | `handoff <file>` | 生成“旧对话总结提示词 + 最近几轮原文”的新对话交接文档 |
 | `bench --model <name>` | 使用自有 API Key 流式测速，输出首字延迟与 tokens/秒 |

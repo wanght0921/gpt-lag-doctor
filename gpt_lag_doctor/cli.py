@@ -10,8 +10,9 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .assets import SCRIPT_FILES, load_script, read_clipboard, write_clipboard
+from .assets import SCRIPT_FILES, build_bookmarklet, load_script, read_clipboard, write_clipboard
 from .bench import DEFAULT_BASE_URL, DEFAULT_PROMPT, run_bench
+from .compare import compare_reports
 from .conversations import LEVEL_LABELS, Conversation, load_any, rank_conversations
 from .diagnose import collect_warnings, diagnose, worst_conversation
 from .handoff import build_handoff
@@ -148,9 +149,14 @@ def cmd_status(args) -> int:
 
 def cmd_script(args) -> int:
     try:
-        content = load_script(args.name)
-    except OSError as exc:
-        print(f"错误：读取脚本失败：{exc}", file=sys.stderr)
+        if args.bookmarklet:
+            content = build_bookmarklet(args.name)
+            label = f"{SCRIPT_FILES[args.name]} 书签脚本"
+        else:
+            content = load_script(args.name)
+            label = SCRIPT_FILES[args.name]
+    except (OSError, ValueError) as exc:
+        print(f"错误：{exc}", file=sys.stderr)
         return 2
     if args.copy:
         try:
@@ -158,9 +164,38 @@ def cmd_script(args) -> int:
         except RuntimeError as exc:
             print(f"错误：{exc}", file=sys.stderr)
             return 2
-        print(f"已把 {SCRIPT_FILES[args.name]} 复制到剪贴板，切到 chatgpt.com 按 F12 打开 Console 粘贴回车即可。")
+        if args.bookmarklet:
+            print(f"已把 {label} 复制到剪贴板，在浏览器新建书签并把网址栏粘贴为该内容即可一键切换。")
+        else:
+            print(f"已把 {label} 复制到剪贴板，切到 chatgpt.com 按 F12 打开 Console 粘贴回车即可。")
         return 0
     print(content, end="" if content.endswith("\n") else "\n")
+    return 0
+
+
+def cmd_compare(args) -> int:
+    try:
+        before = _load_browser_report(args.before)
+        after = _load_browser_report(args.after)
+    except (OSError, ValueError) as exc:
+        print(f"错误：读取对比报告失败：{exc}", file=sys.stderr)
+        return 2
+    result = compare_reports(before, after)
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    status_labels = {"improved": "变好", "regressed": "变差", "unchanged": "无变化"}
+    print("[采样对比]")
+    for row in result["metrics"]:
+        unit = row["unit"]
+        pct = "" if row["delta_pct"] is None else f" ({row['delta_pct']:+.1f}%)"
+        print(
+            f"  {row['label']:<8} {row['before']:g}{unit} -> {row['after']:g}{unit}  "
+            f"变化 {row['delta']:+g}{unit}{pct}  [{status_labels[row['status']]}]"
+        )
+    print(f"\n结论：{result['summary']}")
+    for warn in result["warnings"]:
+        print(f"[注意] {warn}")
     return 0
 
 
@@ -369,8 +404,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_script = sub.add_parser("script", help="输出或复制浏览器采样/提速脚本")
     p_script.add_argument("name", choices=["probe", "lite", "userscript", "usercss"], help="脚本类型")
+    p_script.add_argument("--bookmarklet", action="store_true", help="输出可拖入浏览器书签栏的一键 javascript: 链接（仅支持 lite）")
     p_script.add_argument("--copy", action="store_true", help="直接复制到系统剪贴板")
     p_script.set_defaults(func=cmd_script)
+
+    p_cmp = sub.add_parser("compare", help="对比两份 probe.js 报告，验证切换节点/开提速模式/开新对话是否真的变快")
+    add_common(p_cmp, net_opts=False)
+    p_cmp.add_argument("before", help="优化前的 probe.js JSON 报告路径")
+    p_cmp.add_argument("after", help="优化后的 probe.js JSON 报告路径")
+    p_cmp.set_defaults(func=cmd_compare)
 
     p_ctx = sub.add_parser("context", help="分析对话导出（支持 .zip / .json / .txt），找出过长的对话")
     add_common(p_ctx, net_opts=False)
@@ -402,7 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
-    known = {"diagnose", "net", "status", "script", "context", "handoff", "bench"}
+    known = {"diagnose", "net", "status", "script", "compare", "context", "handoff", "bench"}
     if not argv or (argv[0] not in known and argv[0] not in {"-h", "--help", "--version"}):
         argv = ["diagnose", *argv]
     args = parser.parse_args(argv)
