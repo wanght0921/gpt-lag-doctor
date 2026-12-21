@@ -1,23 +1,35 @@
 import contextlib
 import io
 import json
+import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
+from gpt_lag_doctor.assets import load_script
 from gpt_lag_doctor.bench import BenchResult, consume_stream, iter_sse_events
 from gpt_lag_doctor.cli import main
 from gpt_lag_doctor.conversations import (
     Conversation,
     Message,
     assess_level,
+    load_any,
     load_export,
     load_plain_text,
     rank_conversations,
 )
-from gpt_lag_doctor.diagnose import diagnose
+from gpt_lag_doctor.diagnose import collect_warnings, diagnose
 from gpt_lag_doctor.handoff import build_handoff
-from gpt_lag_doctor.net import ProbeResult, describe_proxies, run_net_check
+from gpt_lag_doctor.net import (
+    ProbeResult,
+    build_opener_for_proxy,
+    compare_proxies,
+    describe_proxies,
+    run_net_check,
+    sanitize_proxy_url,
+)
 from gpt_lag_doctor.status import parse_summary
 from gpt_lag_doctor.tokens import estimate_tokens
 
@@ -61,6 +73,27 @@ class TestConversations(unittest.TestCase):
         self.assertIn("print('hello')", texts)
         self.assertIn("这张图是什么", texts)
         self.assertEqual(branch.message_count, 3)
+
+    def test_load_zip_export_and_errors(self):
+        raw_json = (FIXTURES / "conversations.json").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            zip_path = Path(tmp) / "export.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("nested/conversations.json", raw_json)
+            convs = load_any(zip_path)
+            self.assertEqual(len(convs), 2)
+            self.assertEqual(convs[0].title, "周报润色")
+
+            empty_zip = Path(tmp) / "empty.zip"
+            with zipfile.ZipFile(empty_zip, "w") as zf:
+                zf.writestr("user.json", "{}")
+            with self.assertRaises(ValueError):
+                load_any(empty_zip)
+
+            bad_zip = Path(tmp) / "bad.zip"
+            bad_zip.write_text("not a zip", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_any(bad_zip)
 
     def test_levels_and_ranking(self):
         self.assertEqual(assess_level(1000, 10), "ok")
@@ -109,9 +142,30 @@ class TestNet(unittest.TestCase):
         self.assertEqual(r.median_ms, 150.0)
         self.assertEqual(r.to_dict()["failures"], 1)
 
-    def test_describe_proxies_strips_credentials(self):
+    def test_describe_and_sanitize_proxies_strips_credentials(self):
         proxies = describe_proxies(lambda: {"https": "http://user:secret@127.0.0.1:7890", "no": "localhost"})
         self.assertEqual(proxies, {"https": "http://127.0.0.1:7890"})
+        self.assertEqual(sanitize_proxy_url("direct"), "direct")
+        self.assertEqual(sanitize_proxy_url("http://u:p@127.0.0.1:8080"), "http://127.0.0.1:8080")
+
+    def test_compare_proxies_ranks_fastest_and_rejects_socks(self):
+        latencies = iter([900.0, 220.0])
+
+        def fake_measure(url, timeout, opener):
+            return next(latencies), 403, None
+
+        entries = compare_proxies(
+            ["http://u:secret@127.0.0.1:7890", "http://127.0.0.1:7891", "socks5://127.0.0.1:1080"],
+            samples=1,
+            measure=fake_measure,
+            sleep=lambda s: None,
+        )
+        self.assertEqual(entries[0]["proxy"], "http://127.0.0.1:7891")
+        self.assertEqual(entries[1]["proxy"], "http://127.0.0.1:7890")
+        self.assertEqual(entries[2]["proxy"], "socks5://127.0.0.1:1080")
+        self.assertIsNotNone(entries[2]["error"])
+        with self.assertRaises(ValueError):
+            build_opener_for_proxy("socks5://127.0.0.1:1080")
 
 
 class TestBench(unittest.TestCase):
@@ -146,16 +200,39 @@ class TestDiagnose(unittest.TestCase):
         self.assertIn("LONG_CONTEXT", ids)
         self.assertNotIn("SERVER_SLOW_OR_THROTTLED", ids)
 
+    def test_tiny_chat_with_high_heap_points_to_extension_or_memory(self):
+        browser = {
+            "streaming_detected": True,
+            "chars_per_sec": 3.0,
+            "blocked_ratio": 0.42,
+            "avg_fps": 18.0,
+            "dom_nodes": 3200,
+            "messages": 6,
+            "js_heap_mb": 720,
+            "tab_hidden_during_run": False,
+        }
+        causes = diagnose(net=_good_net(), browser=browser)
+        self.assertEqual(causes[0].cause_id, "EXTENSION_OR_MEMORY")
+        self.assertNotIn("FRONTEND_RENDER", [c.cause_id for c in causes])
+
     def test_steady_slow_points_to_server(self):
         causes = diagnose(net=_good_net(), browser=_load_json("browser_steady_slow.json"))
         self.assertEqual(causes[0].cause_id, "SERVER_SLOW_OR_THROTTLED")
         self.assertEqual(causes[0].score, 70)
         self.assertNotIn("FRONTEND_RENDER", [c.cause_id for c in causes])
 
-    def test_bursty_delivery_points_to_network(self):
+    def test_bursty_and_stall_count_point_to_network(self):
         browser = dict(_load_json("browser_steady_slow.json"), max_gap_ms=6200, chars_per_event=85, chars_per_sec=6.0)
         causes = diagnose(net=_good_net(), browser=browser)
         self.assertEqual(causes[0].cause_id, "NETWORK")
+
+        stalled = dict(_load_json("browser_steady_slow.json"), stall_count=4, max_gap_ms=2200, chars_per_event=10)
+        stall_causes = diagnose(net=_good_net(), browser=stalled)
+        self.assertIn("NETWORK", [c.cause_id for c in stall_causes])
+
+    def test_collect_warnings_for_hidden_tab(self):
+        warnings = collect_warnings({"tab_hidden_during_run": True, "streaming_detected": False})
+        self.assertEqual(len(warnings), 2)
 
     def test_all_endpoints_down(self):
         net = [ProbeResult("chatgpt", "ChatGPT", "u", errors=["timed out"] * 3)]
@@ -181,6 +258,47 @@ class TestHandoffAndCli(unittest.TestCase):
         self.assertEqual(text.count("我："), 2)
         self.assertEqual(text.count("ChatGPT："), 2)
         self.assertIn("中间省略", text)
+
+    def test_script_subcommand_and_assets(self):
+        for kind in ("probe", "lite", "userscript", "usercss"):
+            self.assertGreater(len(load_script(kind)), 100)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["script", "probe"]), 0)
+        self.assertIn("gpt-lag-doctor-probe", out.getvalue())
+
+        out = io.StringIO()
+        with mock.patch("gpt_lag_doctor.cli.write_clipboard") as mocked_copy, contextlib.redirect_stdout(out):
+            self.assertEqual(main(["script", "lite", "--copy"]), 0)
+        mocked_copy.assert_called_once()
+
+    def test_cli_clipboard_and_stdin_browser_report(self):
+        report_text = (FIXTURES / "browser_frontend.json").read_text(encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch("gpt_lag_doctor.cli.read_clipboard", return_value=report_text), contextlib.redirect_stdout(out):
+            code = main(["--no-net", "--no-status", "--clipboard", "--format", "json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["causes"][0]["id"], "FRONTEND_RENDER")
+
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(report_text)), contextlib.redirect_stdout(out):
+            code = main(["--no-net", "--no-status", "--browser-report", "-", "--format", "json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["causes"][0]["id"], "FRONTEND_RENDER")
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(main(["--clipboard", "--browser-report", "-", "--no-net", "--no-status"]), 2)
+
+    def test_cli_net_compare_proxies_json(self):
+        fake = [{"proxy": "direct", "error": None, "result": ProbeResult("chatgpt", "direct", "u", samples_ms=[250.0], statuses=[403])}]
+        out = io.StringIO()
+        with mock.patch("gpt_lag_doctor.cli.compare_proxies", return_value=fake), contextlib.redirect_stdout(out):
+            code = main(["net", "--proxy", "direct", "--format", "json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["mode"], "compare_proxies")
+        self.assertEqual(payload["results"][0]["proxy"], "direct")
 
     def test_cli_context_handoff_and_offline_diagnose(self):
         export = str(FIXTURES / "conversations.json")

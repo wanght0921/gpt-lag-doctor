@@ -113,8 +113,9 @@ def run_net_check(
     pause: float = 0.3,
     measure=measure_once,
     sleep=time.sleep,
+    opener=None,
 ) -> list[ProbeResult]:
-    opener = urllib.request.build_opener()
+    opener = opener or urllib.request.build_opener()
     results: list[ProbeResult] = []
     for key, name, url in targets:
         result = ProbeResult(key=key, name=name, url=url)
@@ -132,14 +133,85 @@ def run_net_check(
     return results
 
 
+def sanitize_proxy_url(raw: str) -> str:
+    """Strip any embedded credentials from a proxy URL for safe display."""
+    cleaned = raw.strip()
+    lower = cleaned.lower()
+    if lower in {"direct", "default"}:
+        return lower
+    parts = urlsplit(cleaned if "://" in cleaned else f"http://{cleaned}")
+    host = parts.hostname or cleaned
+    port = f":{parts.port}" if parts.port else ""
+    return f"{parts.scheme}://{host}{port}"
+
+
+def build_opener_for_proxy(proxy: str):
+    """Build a urllib opener for 'direct', 'default', or an HTTP/HTTPS proxy URL."""
+    cleaned = proxy.strip()
+    lower = cleaned.lower()
+    if lower == "default":
+        return urllib.request.build_opener()
+    if lower == "direct":
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    normalized = cleaned if "://" in cleaned else f"http://{cleaned}"
+    scheme = urlsplit(normalized).scheme.lower()
+    if scheme.startswith("socks"):
+        raise ValueError(
+            f"标准库不直接支持 {scheme} 代理（{sanitize_proxy_url(cleaned)}），请改填代理软件的 HTTP 端口（如 http://127.0.0.1:7890）。"
+        )
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"不支持的代理协议：{sanitize_proxy_url(cleaned)}")
+    return urllib.request.build_opener(urllib.request.ProxyHandler({"http": normalized, "https": normalized}))
+
+
+def route_sort_key(result: ProbeResult) -> tuple[float, float, float]:
+    median = result.median_ms if result.median_ms is not None else float("inf")
+    jitter = result.jitter_ms if result.jitter_ms is not None else float("inf")
+    return (result.failure_rate, median, jitter)
+
+
+def compare_proxies(
+    proxies: list[str],
+    target=DEFAULT_TARGETS[0],
+    samples: int = 5,
+    timeout: float = 10.0,
+    pause: float = 0.25,
+    measure=measure_once,
+    sleep=time.sleep,
+) -> list[dict]:
+    """Benchmark multiple proxy routes against one target and sort best-first."""
+    entries: list[dict] = []
+    for raw in proxies:
+        label = sanitize_proxy_url(raw)
+        try:
+            opener = build_opener_for_proxy(raw)
+        except ValueError as exc:
+            entries.append({
+                "proxy": label,
+                "result": ProbeResult(key=target[0], name=label, url=target[2], errors=[str(exc)]),
+                "error": str(exc),
+            })
+            continue
+        probe = run_net_check(
+            targets=((target[0], label, target[2]),),
+            samples=samples,
+            timeout=timeout,
+            pause=pause,
+            measure=measure,
+            sleep=sleep,
+            opener=opener,
+        )[0]
+        entries.append({"proxy": label, "result": probe, "error": None})
+
+    entries.sort(key=lambda item: route_sort_key(item["result"]))
+    return entries
+
+
 def describe_proxies(getter=urllib.request.getproxies) -> dict[str, str]:
     """Return proxies in use with any embedded credentials stripped."""
     described: dict[str, str] = {}
     for scheme, raw in (getter() or {}).items():
         if scheme == "no" or not raw:
             continue
-        parts = urlsplit(raw if "://" in raw else f"http://{raw}")
-        host = parts.hostname or raw
-        port = f":{parts.port}" if parts.port else ""
-        described[scheme] = f"{parts.scheme}://{host}{port}"
+        described[scheme] = sanitize_proxy_url(raw)
     return described

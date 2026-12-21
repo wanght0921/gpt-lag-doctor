@@ -1,0 +1,16 @@
+/* ==UserStyle==
+@name           gpt-lag-doctor Lite Mode (ChatGPT)
+@namespace      https://github.com/wanght0921/gpt-lag-doctor
+@version        0.2.0
+@description    Reduce DOM reflow lag in long ChatGPT web conversations using content-visibility: auto.
+@author         Eddie Wang
+@license        MIT
+==/UserStyle== */
+
+@-moz-document domain("chatgpt.com"), domain("chat.openai.com") {
+  article[data-testid^="conversation-turn-"],
+  div[data-testid^="conversation-turn-"] {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 600px;
+  }
+}

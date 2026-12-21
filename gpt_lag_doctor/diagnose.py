@@ -40,13 +40,34 @@ def _num(report: dict | None, key: str):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def _check_extension_or_memory(browser: dict | None) -> Cause:
+    cause = Cause(
+        "EXTENSION_OR_MEMORY",
+        "浏览器扩展干扰或标签页内存异常（对话并不长，但主线程/内存偏高）",
+        actions=[
+            "打开无痕窗口只登录 ChatGPT 测一次，排查翻译、Grammarly、广告拦截等扩展冲突",
+            "Chrome 按 Shift+Esc 检查该标签页内存和 CPU，刷新或重启浏览器后再对比",
+        ],
+    )
+    messages = _num(browser, "messages")
+    blocked = _num(browser, "blocked_ratio")
+    heap = _num(browser, "js_heap_mb")
+    if messages is None or messages >= 20:
+        return cause
+    if blocked is not None and blocked >= 0.25:
+        cause.add(45, f"当前只有 {int(messages)} 条消息，但主线程仍有 {blocked:.0%} 被长任务占用")
+    if heap is not None and heap >= 500:
+        cause.add(35, f"当前只有 {int(messages)} 条消息，但标签页 JS 内存已达 {int(heap)} MB")
+    return cause
+
+
 def _check_frontend(browser: dict | None, worst: Conversation | None) -> Cause:
     cause = Cause(
         "FRONTEND_RENDER",
         "浏览器前端渲染卡顿（对话太长，页面每出一个字都要重排整页）",
         actions=[
             "新开一个对话继续：先运行 `gpt-lag-doctor handoff` 生成交接内容，贴进新对话",
-            "临时缓解：在当前页面控制台运行 browser/lite-mode.js，跳过屏幕外旧消息的渲染",
+            "临时缓解：在当前页面控制台运行 `gpt-lag-doctor script lite --copy`，长期生效可装 `browser/chatgpt-lite-mode.user.js`",
             "关掉同时打开的其他 ChatGPT 标签页，暂时停用 Grammarly、翻译类扩展后对比",
             "Chrome 按 Shift+Esc 打开任务管理器，看该标签页内存和 CPU 是否明显偏高",
         ],
@@ -56,6 +77,10 @@ def _check_frontend(browser: dict | None, worst: Conversation | None) -> Cause:
     nodes = _num(browser, "dom_nodes")
     messages = _num(browser, "messages")
     heap = _num(browser, "js_heap_mb")
+
+    # Avoid double-blaming long DOM when the thread is clearly tiny.
+    if messages is not None and messages < 20 and (nodes is None or nodes < 8000):
+        return cause
 
     if blocked is not None:
         if blocked >= 0.5:
@@ -140,8 +165,11 @@ def _check_network(net: list[ProbeResult] | None, browser: dict | None) -> Cause
         max_gap = _num(browser, "max_gap_ms") or 0
         per_event = _num(browser, "chars_per_event") or 0
         blocked = _num(browser, "blocked_ratio")
+        stall_count = _num(browser, "stall_count") or 0
         if max_gap >= 3000 and per_event >= 30 and (blocked is None or blocked < 0.15):
             cause.add(30, f"文字成块到达（每次约 {per_event:g} 字），最长停顿 {max_gap:.0f} ms，浏览器却很空闲")
+        elif stall_count >= 3 and (blocked is None or blocked < 0.15):
+            cause.add(20, f"20 秒采样内出现 {int(stall_count)} 次 ≥1.5 秒停顿，浏览器却很空闲")
     return cause
 
 
@@ -203,6 +231,16 @@ def worst_conversation(conversations: list[Conversation] | None) -> Conversation
     return max(conversations, key=lambda c: (c.est_tokens, c.message_count))
 
 
+def collect_warnings(browser: dict | None) -> list[str]:
+    warnings: list[str] = []
+    if browser:
+        if browser.get("tab_hidden_during_run"):
+            warnings.append("浏览器采样期间标签页曾切到后台，帧率已降频且不参与判定，建议保持前台重测。")
+        if not browser.get("streaming_detected"):
+            warnings.append("浏览器采样期间未检测到正在输出的回答，速度与停顿结论仅供参考。")
+    return warnings
+
+
 def diagnose(
     net: list[ProbeResult] | None = None,
     status: StatusReport | None = None,
@@ -212,6 +250,7 @@ def diagnose(
     worst = worst_conversation(conversations)
     causes = [
         _check_frontend(browser, worst),
+        _check_extension_or_memory(browser),
         _check_long_context(browser, worst),
         _check_network(net, browser),
         _check_service(status),
