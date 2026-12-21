@@ -45,6 +45,7 @@ You can also pass `--browser-report report.json` or `--browser-report -` (stdin)
 ### Long-Thread DOM Relief (Temporary or Persistent)
 
 - **One-off console toggle**: `gpt-lag-doctor script lite --copy` (or [browser/lite-mode.js](browser/lite-mode.js)).
+- **Bookmarks-bar toggle**: `gpt-lag-doctor script lite --bookmarklet --copy` to generate a single-line `javascript:` bookmarklet.
 - **Persistent userscript**: install [browser/chatgpt-lite-mode.user.js](browser/chatgpt-lite-mode.user.js) in Tampermonkey / Violentmonkey.
 - **Persistent Stylus usercss**: import [browser/lite-mode.user.css](browser/lite-mode.user.css).
 
@@ -65,6 +66,12 @@ gpt-lag-doctor context chatgpt-export.zip
 gpt-lag-doctor handoff chatgpt-export.zip --pick 1 -o handoff.md
 ```
 
+### Verify Before vs. After Any Fix
+
+```bash
+gpt-lag-doctor compare before.json after.json
+```
+
 ### Compare Model Speed via Official API (Optional)
 
 ```bash
@@ -79,7 +86,8 @@ gpt-lag-doctor bench --model gpt-4o-mini --model gpt-4o
 | `diagnose` | Combine network latency, OpenAI status, browser probe (`--clipboard` / `-`), and chat export |
 | `net` | Measure latency and jitter; pass repeatable `--proxy` flags to compare candidate routes |
 | `status` | Query the public OpenAI status page for degraded ChatGPT components and active incidents |
-| `script <name>` | Print or `--copy` bundled helpers (`probe`, `lite`, `userscript`, `usercss`) |
+| `script <name>` | Print or `--copy` bundled helpers (`probe`, `lite`, `userscript`, `usercss`); supports `--bookmarklet` for `lite` |
+| `compare <before> <after>` | Compare two `probe.js` reports to verify whether a fix improved speed and reduced stalls/DOM load |
 | `context <file>` | Parse `.zip`, `conversations.json`, or plain text and rank oversized threads |
 | `handoff <file>` | Generate a fresh-chat handoff prompt with recent turns |
 | `bench --model <name>` | Benchmark streaming TTFT and tokens/sec with your own `OPENAI_API_KEY` |

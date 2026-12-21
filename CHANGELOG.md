@@ -2,6 +2,15 @@
 
 本文档记录 `gpt-lag-doctor` 的版本变更。
 
+## [v0.3.0] - 2026-12-21
+
+### 新增
+- 新增 `compare <before.json> <after.json>` 子命令（支持 `--format json`），对比优化前后两份 `probe.js` 报告的速度、停顿、阻塞比例、帧率、DOM 节点和内存变化，验证切换节点、开 `lite-mode` 或换新对话是否真有效。
+- `script lite` 新增 `--bookmarklet` 选项，输出单行 `javascript:` 书签脚本，拖进浏览器书签栏即可一键开关提速，不用开 DevTools。
+
+### 改进
+- GitHub Actions 升级至 `actions/checkout@v7` 与 `actions/setup-python@v7`（消除 Node 20 弃用告警），并新增 `node --check` 校验 `browser/*.js` 语法。
+
 ## [v0.2.0] - 2026-12-21
 
 ### 修复

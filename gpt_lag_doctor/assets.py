@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 SCRIPT_FILES = {
     "probe": "probe.js",
@@ -30,6 +32,16 @@ def resolve_script_path(kind: str) -> Path:
 
 def load_script(kind: str) -> str:
     return resolve_script_path(kind).read_text(encoding="utf-8")
+
+
+def build_bookmarklet(kind: str = "lite") -> str:
+    """Return a single-line javascript: bookmarklet URI for toggling lite-mode."""
+    if kind != "lite":
+        raise ValueError("目前仅 lite 脚本支持生成书签脚本（--bookmarklet）")
+    source = load_script(kind)
+    stripped = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    compact = re.sub(r"\s+", " ", stripped).strip()
+    return "javascript:" + quote(compact, safe="();,='\"[]{}:+-*/<>!?.&|_$^`~")
 
 
 def _run_cmd(cmd: list[str], *, input_text: str | None = None) -> tuple[bool, str]:

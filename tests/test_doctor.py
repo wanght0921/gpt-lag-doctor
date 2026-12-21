@@ -8,9 +8,10 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from gpt_lag_doctor.assets import load_script
+from gpt_lag_doctor.assets import build_bookmarklet, load_script
 from gpt_lag_doctor.bench import BenchResult, consume_stream, iter_sse_events
 from gpt_lag_doctor.cli import main
+from gpt_lag_doctor.compare import compare_reports
 from gpt_lag_doctor.conversations import (
     Conversation,
     Message,
@@ -271,6 +272,45 @@ class TestHandoffAndCli(unittest.TestCase):
         with mock.patch("gpt_lag_doctor.cli.write_clipboard") as mocked_copy, contextlib.redirect_stdout(out):
             self.assertEqual(main(["script", "lite", "--copy"]), 0)
         mocked_copy.assert_called_once()
+
+        bm = build_bookmarklet("lite")
+        self.assertTrue(bm.startswith("javascript:"))
+        self.assertNotIn("\n", bm)
+        self.assertNotIn("/*", bm)
+        with self.assertRaises(ValueError):
+            build_bookmarklet("probe")
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["script", "lite", "--bookmarklet"]), 0)
+        self.assertTrue(out.getvalue().startswith("javascript:"))
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(main(["script", "probe", "--bookmarklet"]), 2)
+
+    def test_compare_reports_and_cli(self):
+        before = _load_json("browser_frontend.json")
+        after = dict(before, chars_per_sec=18.5, max_gap_ms=400, blocked_ratio=0.05, avg_fps=58.0, tab_hidden_during_run=True)
+        res = compare_reports(before, after)
+        self.assertGreater(res["improved"], res["regressed"])
+        self.assertEqual(len(res["warnings"]), 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bpath = Path(tmp) / "before.json"
+            apath = Path(tmp) / "after.json"
+            bpath.write_text(json.dumps(before), encoding="utf-8")
+            apath.write_text(json.dumps(after), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["compare", str(bpath), str(apath), "--format", "json"])
+            self.assertEqual(code, 0)
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload["improved"], res["improved"])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(["compare", str(bpath), str(apath)]), 0)
+            self.assertIn("[采样对比]", out.getvalue())
 
     def test_cli_clipboard_and_stdin_browser_report(self):
         report_text = (FIXTURES / "browser_frontend.json").read_text(encoding="utf-8")
