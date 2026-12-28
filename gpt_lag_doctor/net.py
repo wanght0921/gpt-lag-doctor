@@ -22,7 +22,25 @@ DEFAULT_TARGETS = (
     ("api", "OpenAI API", "https://api.openai.com/v1/models"),
     ("status", "OpenAI 状态页", "https://status.openai.com/api/v2/status.json"),
 )
+DEFAULT_DOWNLOAD_URL = "https://speed.cloudflare.com/__down?bytes=2000000"
 USER_AGENT = f"gpt-lag-doctor/{__version__}"
+
+
+def classify_net_error(message: str) -> str:
+    """Classify a urllib/socket error message into a coarse diagnostic bucket."""
+    lower = (message or "").lower()
+    if "handshake" in lower and "timed out" in lower:
+        return "tls_timeout"
+    if "ssl" in lower or "tls" in lower:
+        if "timed out" in lower or "timeout" in lower:
+            return "tls_timeout"
+    if "timed out" in lower or "timeout" in lower:
+        return "timeout"
+    if "getaddrinfo" in lower or "name or service not known" in lower or "nodename nor servname" in lower:
+        return "dns_error"
+    if "connection reset" in lower or "eof occurred" in lower or "remote end closed" in lower:
+        return "connection_reset"
+    return "other"
 
 
 @dataclass
@@ -64,6 +82,14 @@ class ProbeResult:
             return None
         return self.p90_ms - self.median_ms
 
+    @property
+    def error_kinds(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for err in self.errors:
+            kind = classify_net_error(err)
+            counts[kind] = counts.get(kind, 0) + 1
+        return counts
+
     def to_dict(self) -> dict:
         return {
             "key": self.key,
@@ -77,6 +103,7 @@ class ProbeResult:
             "min_ms": _round(self.min_ms),
             "jitter_ms": _round(self.jitter_ms),
             "statuses": self.statuses,
+            "error_kinds": self.error_kinds,
             "errors": self.errors[:3],
         }
 
@@ -205,6 +232,55 @@ def compare_proxies(
 
     entries.sort(key=lambda item: route_sort_key(item["result"]))
     return entries
+
+
+def measure_download(
+    url: str = DEFAULT_DOWNLOAD_URL,
+    timeout: float = 20.0,
+    opener=None,
+) -> dict:
+    """Download a small payload to measure TTFB and effective throughput in Mbps."""
+    opener = opener or urllib.request.build_opener()
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    start = time.perf_counter()
+    bytes_read = 0
+    ttfb_ms: float | None = None
+    try:
+        response = opener.open(request, timeout=timeout)
+        try:
+            first = response.read(65536)
+            ttfb_ms = (time.perf_counter() - start) * 1000.0
+            bytes_read += len(first)
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                bytes_read += len(chunk)
+        finally:
+            response.close()
+    except (urllib.error.URLError, urllib.error.HTTPError, socket.timeout, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        err_msg = str(reason)
+        return {
+            "url": url,
+            "bytes": bytes_read,
+            "ttfb_ms": _round(ttfb_ms),
+            "total_ms": _round((time.perf_counter() - start) * 1000.0),
+            "mbps": None,
+            "error": err_msg,
+            "error_kind": classify_net_error(err_msg),
+        }
+    total_s = max(time.perf_counter() - start, 1e-6)
+    mbps = (bytes_read * 8.0) / (total_s * 1_000_000.0)
+    return {
+        "url": url,
+        "bytes": bytes_read,
+        "ttfb_ms": _round(ttfb_ms),
+        "total_ms": _round(total_s * 1000.0),
+        "mbps": round(mbps, 2),
+        "error": None,
+        "error_kind": None,
+    }
 
 
 def describe_proxies(getter=urllib.request.getproxies) -> dict[str, str]:

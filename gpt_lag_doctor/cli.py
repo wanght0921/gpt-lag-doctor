@@ -12,11 +12,11 @@ from pathlib import Path
 from . import __version__
 from .assets import SCRIPT_FILES, build_bookmarklet, load_script, read_clipboard, write_clipboard
 from .bench import DEFAULT_BASE_URL, DEFAULT_PROMPT, run_bench
-from .compare import compare_reports
+from .compare import compare_reports, format_compare_markdown
 from .conversations import LEVEL_LABELS, Conversation, load_any, rank_conversations
 from .diagnose import collect_warnings, diagnose, worst_conversation
 from .handoff import build_handoff
-from .net import compare_proxies, describe_proxies, run_net_check
+from .net import build_opener_for_proxy, compare_proxies, describe_proxies, measure_download, run_net_check
 from .status import INDICATOR_LABELS, STATUS_LABELS, StatusReport, fetch_status
 
 
@@ -110,9 +110,26 @@ def _load_browser_report(arg: str) -> dict:
     return _parse_browser_report_text(path.read_text(encoding="utf-8-sig"))
 
 
+def _print_download(label: str, dl: dict) -> None:
+    if dl["error"]:
+        print(f"  下载测速（{label}）：失败 [{dl['error_kind']}] {dl['error']}")
+    else:
+        print(
+            f"  下载测速（{label}）：TTFB {_fmt_ms(dl['ttfb_ms'])}，"
+            f"总耗时 {_fmt_ms(dl['total_ms'])}，速度 {dl['mbps']} Mbps（{dl['bytes']:,} B）"
+        )
+
+
 def cmd_net(args) -> int:
     if args.proxy:
         entries = compare_proxies(args.proxy, samples=args.samples, timeout=args.timeout)
+        if args.download:
+            for e in entries:
+                if e["error"]:
+                    e["download"] = None
+                    continue
+                opener = build_opener_for_proxy(e["proxy"])
+                e["download"] = measure_download(timeout=max(args.timeout, 15.0), opener=opener)
         if args.format == "json":
             print(json.dumps({
                 "mode": "compare_proxies",
@@ -121,6 +138,7 @@ def cmd_net(args) -> int:
                         "rank": i,
                         "proxy": e["proxy"],
                         "error": e["error"],
+                        **({"download": e["download"]} if args.download else {}),
                         **e["result"].to_dict(),
                     }
                     for i, e in enumerate(entries, start=1)
@@ -128,13 +146,24 @@ def cmd_net(args) -> int:
             }, ensure_ascii=False, indent=2))
         else:
             _print_proxy_comparison(entries)
+            if args.download:
+                print()
+                for e in entries:
+                    if e.get("download") is not None:
+                        _print_download(e["proxy"], e["download"])
         return 0
 
     results = run_net_check(samples=args.samples, timeout=args.timeout)
+    dl = measure_download(timeout=max(args.timeout, 15.0)) if args.download else None
     if args.format == "json":
-        print(json.dumps({"proxies": describe_proxies(), "results": [r.to_dict() for r in results]}, ensure_ascii=False, indent=2))
+        payload = {"proxies": describe_proxies(), "results": [r.to_dict() for r in results]}
+        if dl is not None:
+            payload["download"] = dl
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         _print_net(results, describe_proxies())
+        if dl is not None:
+            _print_download("当前链路", dl)
     return 0
 
 
@@ -183,6 +212,9 @@ def cmd_compare(args) -> int:
     result = compare_reports(before, after)
     if args.format == "json":
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    if args.format == "markdown":
+        print(format_compare_markdown(result))
         return 0
     status_labels = {"improved": "变好", "regressed": "变差", "unchanged": "无变化"}
     print("[采样对比]")
@@ -396,6 +428,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="对比候选节点（可重复传入，支持 direct、default 或 http://127.0.0.1:7890）",
     )
+    p_net.add_argument(
+        "--download",
+        action="store_true",
+        help="附带一次 Cloudflare 2 MB 下载测速，报告 TTFB 与实际带宽（Mbps）",
+    )
     p_net.set_defaults(func=cmd_net)
 
     p_status = sub.add_parser("status", help="读取 OpenAI 官方状态页")
@@ -409,7 +446,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_script.set_defaults(func=cmd_script)
 
     p_cmp = sub.add_parser("compare", help="对比两份 probe.js 报告，验证切换节点/开提速模式/开新对话是否真的变快")
-    add_common(p_cmp, net_opts=False)
+    p_cmp.add_argument("--format", choices=["text", "json", "markdown"], default="text", help="输出格式")
     p_cmp.add_argument("before", help="优化前的 probe.js JSON 报告路径")
     p_cmp.add_argument("after", help="优化后的 probe.js JSON 报告路径")
     p_cmp.set_defaults(func=cmd_compare)

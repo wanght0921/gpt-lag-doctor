@@ -70,6 +70,9 @@ gpt-lag-doctor diagnose --clipboard
 
 ```bash
 gpt-lag-doctor net --proxy direct --proxy http://127.0.0.1:7890 --proxy http://127.0.0.1:7891
+
+# 附带 2 MB Cloudflare 下载测速，识别“握手慢但带宽高”的中转链路
+gpt-lag-doctor net --download
 ```
 
 注：标准库仅直接支持 `http://` / `https://` 代理端口（SOCKS 节点请填写代理软件提供的本地 HTTP 端口）。
@@ -92,6 +95,7 @@ gpt-lag-doctor handoff chatgpt-export.zip --pick 1 -o handoff.md
 
 ```bash
 gpt-lag-doctor compare before.json after.json
+gpt-lag-doctor compare before.json after.json --format markdown
 ```
 
 ### 7. 对比模型出字速度（可选，需自有 API Key）
@@ -107,10 +111,10 @@ gpt-lag-doctor bench --model gpt-4o-mini --model gpt-4o
 | 命令 | 作用 |
 | --- | --- |
 | `diagnose` | 综合网络、OpenAI 状态页、浏览器采样（支持 `--clipboard` / `-`）与对话导出，输出按把握度排序的原因和建议 |
-| `net` | 测量当前网络延迟与抖动；加 `--proxy`（可重复）可对比多个候选节点并给出推荐 |
+| `net` | 测量当前网络延迟、抖动与错误分类（含 TLS 握手超时）；加 `--proxy` 可对比节点，加 `--download` 可附带 2 MB 下载测速 |
 | `status` | 读取 OpenAI 官方公开状态页并筛选 ChatGPT 相关异常组件和进行中事件 |
 | `script <name>` | 输出或 `--copy` 复制内置浏览器脚本（`probe`、`lite`、`userscript`、`usercss`）；`lite` 支持 `--bookmarklet` |
-| `compare <before> <after>` | 对比优化前后的两份 `probe.js` 报告，直观看出各项指标变化 |
+| `compare <before> <after>` | 对比优化前后的两份 `probe.js` 报告（支持 `--format json` 和 `markdown`），直观看出各项指标变化 |
 | `context <file>` | 直接解析 `.zip`、`conversations.json` 或纯文本对话，按估算 tokens 排序标注“正常 / 偏重 / 过重” |
 | `handoff <file>` | 生成“旧对话总结提示词 + 最近几轮原文”的新对话交接文档 |
 | `bench --model <name>` | 使用自有 API Key 流式测速，输出首字延迟与 tokens/秒 |

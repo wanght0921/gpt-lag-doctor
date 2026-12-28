@@ -11,7 +11,7 @@ from unittest import mock
 from gpt_lag_doctor.assets import build_bookmarklet, load_script
 from gpt_lag_doctor.bench import BenchResult, consume_stream, iter_sse_events
 from gpt_lag_doctor.cli import main
-from gpt_lag_doctor.compare import compare_reports
+from gpt_lag_doctor.compare import compare_reports, format_compare_markdown
 from gpt_lag_doctor.conversations import (
     Conversation,
     Message,
@@ -26,8 +26,10 @@ from gpt_lag_doctor.handoff import build_handoff
 from gpt_lag_doctor.net import (
     ProbeResult,
     build_opener_for_proxy,
+    classify_net_error,
     compare_proxies,
     describe_proxies,
+    measure_download,
     run_net_check,
     sanitize_proxy_url,
 )
@@ -370,6 +372,78 @@ class TestHandoffAndCli(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(main(["handoff", export, "--pick", "9"]), 2)
+
+    def test_v040_error_classification_tls_heuristic_download_and_compare_md(self):
+        self.assertEqual(classify_net_error("The read operation timed out during _ssl.c handshake"), "tls_timeout")
+        self.assertEqual(classify_net_error("timed out"), "timeout")
+        self.assertEqual(classify_net_error("[Errno 11001] getaddrinfo failed"), "dns_error")
+        self.assertEqual(classify_net_error("Connection reset by peer"), "connection_reset")
+        self.assertEqual(classify_net_error("unexpected failure"), "other")
+
+        tls_flaky = [
+            ProbeResult(
+                "chatgpt",
+                "ChatGPT 网页入口",
+                "https://chatgpt.com/",
+                samples_ms=[310.0, 340.0],
+                statuses=[200, 200],
+                errors=["_ssl.c:983: The handshake operation timed out"] * 3,
+            )
+        ]
+        self.assertEqual(tls_flaky[0].error_kinds, {"tls_timeout": 3})
+        causes = diagnose(net=tls_flaky)
+        self.assertEqual(causes[0].cause_id, "NETWORK")
+        self.assertTrue(any("TLS 握手阶段超时" in ev for ev in causes[0].evidence))
+
+        # Mocked download response
+        class _FakeResp:
+            def __init__(self):
+                self._chunks = [b"a" * 100000, b"b" * 100000, b""]
+
+            def read(self, n):
+                return self._chunks.pop(0)
+
+            def close(self):
+                pass
+
+        class _FakeOpener:
+            def open(self, req, timeout):
+                return _FakeResp()
+
+        dl = measure_download(url="https://example.com/down", timeout=5.0, opener=_FakeOpener())
+        self.assertIsNone(dl["error"])
+        self.assertEqual(dl["bytes"], 200000)
+        self.assertIsNotNone(dl["mbps"])
+
+        # CLI compare --format markdown
+        before = _load_json("browser_frontend.json")
+        after = dict(before, chars_per_sec=19.0, max_gap_ms=300, blocked_ratio=0.04, avg_fps=60.0)
+        md = format_compare_markdown(compare_reports(before, after))
+        self.assertIn("| 指标 | 优化前 | 优化后 | 变化 | 结果 |", md)
+        with tempfile.TemporaryDirectory() as tmp:
+            bpath = Path(tmp) / "b.json"
+            apath = Path(tmp) / "a.json"
+            bpath.write_text(json.dumps(before), encoding="utf-8")
+            apath.write_text(json.dumps(after), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["compare", str(bpath), str(apath), "--format", "markdown"])
+            self.assertEqual(code, 0)
+            self.assertIn("### gpt-lag-doctor 采样对比", out.getvalue())
+
+        # CLI net --download JSON mode
+        fake_dl = {"url": "u", "bytes": 2000000, "ttfb_ms": 200.0, "total_ms": 1000.0, "mbps": 16.0, "error": None, "error_kind": None}
+        out = io.StringIO()
+        with (
+            mock.patch("gpt_lag_doctor.cli.run_net_check", return_value=tls_flaky),
+            mock.patch("gpt_lag_doctor.cli.measure_download", return_value=fake_dl),
+            contextlib.redirect_stdout(out),
+        ):
+            code = main(["net", "--download", "--format", "json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["download"]["mbps"], 16.0)
+        self.assertEqual(payload["results"][0]["error_kinds"], {"tls_timeout": 3})
 
 
 if __name__ == "__main__":

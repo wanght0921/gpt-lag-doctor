@@ -160,6 +160,12 @@ def _check_network(net: list[ProbeResult] | None, browser: dict | None) -> Cause
         jitter = main.jitter_ms
         if jitter is not None and jitter >= 1500:
             cause.add(15, f"{main.name} 延迟抖动 {jitter:.0f} ms")
+        tls_timeouts = main.error_kinds.get("tls_timeout", 0)
+        if tls_timeouts >= 1 and main.failure_rate >= 0.4 and median is not None and median < 1000:
+            cause.add(
+                15,
+                f"连上时中位耗时正常（{median:.0f} ms），但有 {tls_timeouts} 次在 TLS 握手阶段超时，疑似中转链路丢包，建议换非同系地区节点或更换代理服务商",
+            )
 
     if browser and browser.get("streaming_detected"):
         max_gap = _num(browser, "max_gap_ms") or 0

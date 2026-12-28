@@ -55,6 +55,9 @@ All three inject CSS `content-visibility: auto` on conversation turns with zero 
 
 ```bash
 gpt-lag-doctor net --proxy direct --proxy http://127.0.0.1:7890 --proxy http://127.0.0.1:7891
+
+# Include an optional 2 MB Cloudflare download check to spot slow-TLS / fast-bandwidth relays
+gpt-lag-doctor net --download
 ```
 
 Routes are ranked by failure rate, median TTFB, and jitter with credentials stripped from output.
@@ -70,6 +73,7 @@ gpt-lag-doctor handoff chatgpt-export.zip --pick 1 -o handoff.md
 
 ```bash
 gpt-lag-doctor compare before.json after.json
+gpt-lag-doctor compare before.json after.json --format markdown
 ```
 
 ### Compare Model Speed via Official API (Optional)
@@ -84,10 +88,10 @@ gpt-lag-doctor bench --model gpt-4o-mini --model gpt-4o
 | Command | Purpose |
 | --- | --- |
 | `diagnose` | Combine network latency, OpenAI status, browser probe (`--clipboard` / `-`), and chat export |
-| `net` | Measure latency and jitter; pass repeatable `--proxy` flags to compare candidate routes |
+| `net` | Measure latency, jitter, and error classes (including TLS handshake timeouts); add `--proxy` to compare routes and `--download` for a 2 MB speed check |
 | `status` | Query the public OpenAI status page for degraded ChatGPT components and active incidents |
 | `script <name>` | Print or `--copy` bundled helpers (`probe`, `lite`, `userscript`, `usercss`); supports `--bookmarklet` for `lite` |
-| `compare <before> <after>` | Compare two `probe.js` reports to verify whether a fix improved speed and reduced stalls/DOM load |
+| `compare <before> <after>` | Compare two `probe.js` reports (`--format json` or `markdown`) to verify whether a fix improved speed and reduced stalls/DOM load |
 | `context <file>` | Parse `.zip`, `conversations.json`, or plain text and rank oversized threads |
 | `handoff <file>` | Generate a fresh-chat handoff prompt with recent turns |
 | `bench --model <name>` | Benchmark streaming TTFT and tokens/sec with your own `OPENAI_API_KEY` |
