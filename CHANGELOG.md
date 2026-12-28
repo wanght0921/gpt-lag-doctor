@@ -2,6 +2,14 @@
 
 本文档记录 `gpt-lag-doctor` 的版本变更。
 
+## [v0.4.0] - 2026-12-28
+
+### 新增
+- `net` 新增错误分类 `error_kinds`（区分 `tls_timeout`、`timeout`、`dns_error`、`connection_reset`、`other`），并同步写入 JSON 输出。
+- `diagnose` 新增「连上时延迟正常，但频繁在 TLS 握手阶段超时」的中转丢包启发式提示，便于识别节点测速正常却经常转圈或加载失败的情况。
+- `net` 新增可选 `--download` 参数，附带一次 Cloudflare 2 MB 下载测速，报告 TTFB 和实际带宽（Mbps），支持当前链路与 `--proxy` 多节点对比。
+- `compare` 新增 `--format markdown` 输出，方便直接粘贴到 Issue、PR 或笔记中。
+
 ## [v0.3.0] - 2026-12-21
 
 ### 新增

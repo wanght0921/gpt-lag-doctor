@@ -75,3 +75,26 @@ def compare_reports(before: dict, after: dict) -> dict:
         "summary": summary,
         "warnings": warnings,
     }
+
+
+def format_compare_markdown(result: dict) -> str:
+    """Format compare_reports output as a concise Markdown table."""
+    status_labels = {"improved": "变好", "regressed": "变差", "unchanged": "无变化"}
+    lines = [
+        "### gpt-lag-doctor 采样对比",
+        "",
+        "| 指标 | 优化前 | 优化后 | 变化 | 结果 |",
+        "| --- | ---: | ---: | ---: | --- |",
+    ]
+    for row in result["metrics"]:
+        unit = row["unit"]
+        pct = "" if row["delta_pct"] is None else f" ({row['delta_pct']:+.1f}%)"
+        lines.append(
+            f"| {row['label']} | {row['before']:g}{unit} | {row['after']:g}{unit} | "
+            f"{row['delta']:+g}{unit}{pct} | {status_labels[row['status']]} |"
+        )
+    lines.append("")
+    lines.append(f"结论：{result['summary']}")
+    for warn in result["warnings"]:
+        lines.append(f"\n> 注意：{warn}")
+    return "\n".join(lines)
