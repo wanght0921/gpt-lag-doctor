@@ -119,7 +119,7 @@ gpt-lag-doctor bench --model gpt-4o-mini --model gpt-4o
 | `handoff <file>` | 生成“旧对话总结提示词 + 最近几轮原文”的新对话交接文档 |
 | `bench --model <name>` | 使用自有 API Key 流式测速，输出首字延迟与 tokens/秒 |
 
-所有诊断类命令均支持 `--format json` 输出结构化结果。
+所有诊断类命令均支持 `--format json`，`diagnose` 与 `compare` 另外支持 `--format markdown`。
 
 ## 运行测试与参与贡献
 
