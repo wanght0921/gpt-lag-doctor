@@ -87,7 +87,7 @@ gpt-lag-doctor bench --model gpt-4o-mini --model gpt-4o
 
 | Command | Purpose |
 | --- | --- |
-| `diagnose` | Combine network latency, OpenAI status, browser probe (`--clipboard` / `-`), and chat export |
+| `diagnose` | Combine network latency, OpenAI status, browser probe (`--clipboard` / `-`), and chat export (`--format text`, `json`, or `markdown`) |
 | `net` | Measure latency, jitter, and error classes (including TLS handshake timeouts); add `--proxy` to compare routes and `--download` for a 2 MB speed check |
 | `status` | Query the public OpenAI status page for degraded ChatGPT components and active incidents |
 | `script <name>` | Print or `--copy` bundled helpers (`probe`, `lite`, `userscript`, `usercss`); supports `--bookmarklet` for `lite` |

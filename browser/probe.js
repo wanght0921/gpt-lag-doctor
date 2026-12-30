@@ -1,5 +1,5 @@
 /*
- * gpt-lag-doctor 浏览器采样脚本 v0.2.0（只读，不修改页面、不发送任何网络请求）
+ * gpt-lag-doctor 浏览器采样脚本 v0.5.0（只读，不修改页面、不发送任何网络请求）
  *
  * 用法：
  *   1. 在 chatgpt.com 打开变慢的那个对话，按 F12 打开开发者工具，切到 Console。
@@ -98,7 +98,9 @@
   const p95Gap = percentile(gaps, 95);
   const maxGap = gaps.length ? gaps[gaps.length - 1] : null;
   const activeMs = growth.length >= 2 ? growth[growth.length - 1].t - growth[0].t : 0;
-  const charsPerSec = activeMs > 0 ? (charsAdded / (activeMs / 1000)) : null;
+  // 扣除首个采样块，避免把初始突增字数算进后续 activeMs 窗口导致速度虚高
+  const streamedChars = growth.length >= 2 ? charsAdded - growth[0].delta : 0;
+  const charsPerSec = activeMs > 0 ? (streamedChars / (activeMs / 1000)) : null;
   const longTaskTotal = longTasks.reduce((a, b) => a + b, 0);
   const memory = performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null;
   const turnCount = document.querySelectorAll(
@@ -107,7 +109,7 @@
 
   const report = {
     tool: 'gpt-lag-doctor-probe',
-    version: '0.2.0',
+    version: '0.5.0',
     host: location.host,
     duration_s: Math.round(elapsedMs / 100) / 10,
     streaming_detected: growth.length >= 3 && charsAdded >= 10,

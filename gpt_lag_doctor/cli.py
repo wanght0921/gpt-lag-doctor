@@ -14,7 +14,7 @@ from .assets import SCRIPT_FILES, build_bookmarklet, load_script, read_clipboard
 from .bench import DEFAULT_BASE_URL, DEFAULT_PROMPT, run_bench
 from .compare import compare_reports, format_compare_markdown
 from .conversations import LEVEL_LABELS, Conversation, load_any, rank_conversations
-from .diagnose import collect_warnings, diagnose, worst_conversation
+from .diagnose import collect_warnings, diagnose, format_diagnose_markdown, worst_conversation
 from .handoff import build_handoff
 from .net import build_opener_for_proxy, compare_proxies, describe_proxies, measure_download, run_net_check
 from .status import INDICATOR_LABELS, STATUS_LABELS, StatusReport, fetch_status
@@ -365,6 +365,19 @@ def cmd_diagnose(args) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
+    if args.format == "markdown":
+        print(
+            format_diagnose_markdown(
+                version=__version__,
+                causes=causes,
+                net=net,
+                status=status,
+                browser=browser,
+                warnings=warnings,
+            )
+        )
+        return 0
+
     print(f"gpt-lag-doctor {__version__} 诊断报告")
     print("=" * 40)
     if net is not None:
@@ -409,7 +422,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--timeout", type=float, default=10.0, help="单次请求超时秒数")
 
     p_diag = sub.add_parser("diagnose", help="综合诊断（默认命令）")
-    add_common(p_diag)
+    p_diag.add_argument("--format", choices=["text", "json", "markdown"], default="text", help="输出格式")
+    p_diag.add_argument("--timeout", type=float, default=10.0, help="单次请求超时秒数")
     p_diag.add_argument("--browser-report", help="probe.js 生成的 JSON 报告路径，或 - 从标准输入读取")
     p_diag.add_argument("--clipboard", action="store_true", help="直接从系统剪贴板读取 probe.js 输出的 JSON 报告")
     p_diag.add_argument("--export", type=Path, help="ChatGPT 导出的 .zip / conversations.json 或复制的对话文本")

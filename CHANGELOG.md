@@ -2,6 +2,15 @@
 
 本文档记录 `gpt-lag-doctor` 的版本变更。
 
+## [v0.5.0] - 2026-12-30
+
+### 修复
+- 修复 [browser/probe.js](browser/probe.js) 计算 `chars_per_sec` 时把首个采样块 `growth[0].delta` 一并计入 `activeMs` 区间导致突发输出速度虚高的问题。
+- 同步 [browser/probe.js](browser/probe.js) 和 [browser/lite-mode.js](browser/lite-mode.js) 内部版本号至 `0.5.0`。
+
+### 新增
+- `diagnose` 新增 `--format markdown` 输出，可直接把诊断摘要表粘贴到 Issue 或排查笔记中。
+
 ## [v0.4.0] - 2026-12-28
 
 ### 新增

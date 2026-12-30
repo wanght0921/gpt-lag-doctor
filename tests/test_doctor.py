@@ -21,7 +21,7 @@ from gpt_lag_doctor.conversations import (
     load_plain_text,
     rank_conversations,
 )
-from gpt_lag_doctor.diagnose import collect_warnings, diagnose
+from gpt_lag_doctor.diagnose import collect_warnings, diagnose, format_diagnose_markdown
 from gpt_lag_doctor.handoff import build_handoff
 from gpt_lag_doctor.net import (
     ProbeResult,
@@ -444,6 +444,38 @@ class TestHandoffAndCli(unittest.TestCase):
         payload = json.loads(out.getvalue())
         self.assertEqual(payload["download"]["mbps"], 16.0)
         self.assertEqual(payload["results"][0]["error_kinds"], {"tls_timeout": 3})
+
+    def test_v050_diagnose_markdown_and_probe_burst_fix(self):
+        probe_src = load_script("probe")
+        self.assertIn("charsAdded - growth[0].delta", probe_src)
+        self.assertIn("version: '0.5.0'", probe_src)
+        self.assertIn("v0.5.0", load_script("lite"))
+
+        browser = _load_json("browser_frontend.json")
+        md = format_diagnose_markdown(
+            version="0.5.0",
+            causes=diagnose(net=_good_net(), browser=browser),
+            net=_good_net(),
+            browser=browser,
+            warnings=["测试提示"],
+        )
+        self.assertIn("### gpt-lag-doctor 0.5.0 诊断报告", md)
+        self.assertIn("| 排名 | 可能原因 | 把握度 | 主要依据 |", md)
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main([
+                "--no-net",
+                "--no-status",
+                "--browser-report",
+                str(FIXTURES / "browser_frontend.json"),
+                "--format",
+                "markdown",
+            ])
+        self.assertEqual(code, 0)
+        self.assertIn("> 注意：测试提示", md)
+        self.assertIn("### gpt-lag-doctor 0.5.0 诊断报告", out.getvalue())
+        self.assertIn("浏览器前端渲染卡顿", out.getvalue())
 
 
 if __name__ == "__main__":

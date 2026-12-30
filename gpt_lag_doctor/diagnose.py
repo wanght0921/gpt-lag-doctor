@@ -264,3 +264,58 @@ def diagnose(
     ]
     ranked = sorted((c for c in causes if c.score >= REPORT_THRESHOLD), key=lambda c: c.score, reverse=True)
     return ranked
+
+
+def format_diagnose_markdown(
+    *,
+    version: str,
+    causes: list[Cause],
+    net: list[ProbeResult] | None = None,
+    status: StatusReport | None = None,
+    browser: dict | None = None,
+    warnings: list[str] | None = None,
+) -> str:
+    """Format diagnostic findings as a concise, paste-ready Markdown report."""
+    lines = [f"### gpt-lag-doctor {version} 诊断报告", ""]
+    if net:
+        lines.append("| 网络目标 | 中位 | p90 | 抖动 | 失败 |")
+        lines.append("| --- | ---: | ---: | ---: | ---: |")
+        for r in net:
+            med = "-" if r.median_ms is None else f"{r.median_ms:.0f} ms"
+            p90 = "-" if r.p90_ms is None else f"{r.p90_ms:.0f} ms"
+            jit = "-" if r.jitter_ms is None else f"{r.jitter_ms:.0f} ms"
+            lines.append(f"| {r.name} | {med} | {p90} | {jit} | {len(r.errors)}/{r.attempts} |")
+        lines.append("")
+    if status and not status.error:
+        lines.append(f"OpenAI 状态：{status.description or status.indicator}（`{status.indicator}`）")
+        lines.append("")
+    if browser:
+        metrics = []
+        for label, key, unit in (
+            ("输出速度", "chars_per_sec", " 字/秒"),
+            ("最长停顿", "max_gap_ms", " ms"),
+            ("主线程阻塞", "blocked_ratio", ""),
+            ("平均帧率", "avg_fps", " fps"),
+            ("DOM 节点", "dom_nodes", ""),
+            ("消息条数", "messages", ""),
+            ("JS 内存", "js_heap_mb", " MB"),
+        ):
+            val = _num(browser, key)
+            if val is not None:
+                metrics.append(f"{label} `{val:g}{unit}`")
+        if metrics:
+            lines.append("浏览器采样：" + "、".join(metrics))
+            lines.append("")
+    for warn in warnings or []:
+        lines.append(f"> 注意：{warn}")
+        lines.append("")
+    if not causes:
+        lines.append("没有找到明确的变慢原因。")
+        return "\n".join(lines)
+    lines.append("| 排名 | 可能原因 | 把握度 | 主要依据 |")
+    lines.append("| ---: | --- | ---: | --- |")
+    for idx, c in enumerate(causes, start=1):
+        ev = "；".join(c.evidence).replace("|", "\\|")
+        title = c.title.replace("|", "\\|")
+        lines.append(f"| {idx} | {title} | {c.score} | {ev} |")
+    return "\n".join(lines)
